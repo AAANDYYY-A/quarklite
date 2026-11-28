@@ -162,24 +162,118 @@ class _DownloadsPageState extends State<DownloadsPage>
   }
 
   void _showActionsMenu(DownloadManager dm) {
+    final resumable = dm.tasks
+        .where((t) =>
+            t.status == GopeedStatus.pause || t.status == GopeedStatus.error)
+        .length;
+    final active = dm.activeTasks().length;
+    final done = dm.countOf(GopeedStatus.done);
+    final total = dm.tasks.length;
+
     MiuixActionSheet.show<String>(
       context,
       title: '下载管理',
       actions: [
-        (icon: Icons.pause_rounded, text: '全部暂停', value: 'pauseAll', color: null),
-        (icon: Icons.cleaning_services_rounded, text: '清除已完成', value: 'clearDone', color: null),
+        (
+          icon: Icons.play_arrow_rounded,
+          text: '全部开始${resumable > 0 ? ' ($resumable)' : ''}',
+          value: 'resumeAll',
+          color: null
+        ),
+        (
+          icon: Icons.pause_rounded,
+          text: '全部暂停${active > 0 ? ' ($active)' : ''}',
+          value: 'pauseAll',
+          color: null
+        ),
+        (
+          icon: Icons.cleaning_services_rounded,
+          text: '清除已完成${done > 0 ? ' ($done)' : ''}',
+          value: 'clearDone',
+          color: null
+        ),
+        (
+          icon: Icons.delete_sweep_rounded,
+          text: '全部删除${total > 0 ? ' ($total)' : ''}',
+          value: 'deleteAll',
+          color: AppColors.red
+        ),
       ],
     ).then((v) async {
       if (v == null) return;
       switch (v) {
+        case 'resumeAll':
+          if (resumable == 0) {
+            _toast('没有需要开始的任务');
+            return;
+          }
+          final n = await dm.resumeAllPaused();
+          _toast(n == 0 ? '没有需要开始的任务' : '已开始 $n 个任务');
         case 'pauseAll':
+          if (active == 0) {
+            _toast('当前没有进行中的任务');
+            return;
+          }
           await dm.pauseAllActive();
-          _toast('已全部暂停');
+          _toast('已暂停 $active 个任务');
         case 'clearDone':
+          if (done == 0) {
+            _toast('没有已完成的任务');
+            return;
+          }
           await dm.clearDone();
-          _toast('已清除已完成任务');
+          _toast('已清除 $done 个已完成任务');
+        case 'deleteAll':
+          await _deleteAll(dm, total);
       }
     });
+  }
+
+  /// 全部删除：先选「只删任务 / 连文件一起删」，再二次确认
+  Future<void> _deleteAll(DownloadManager dm, int count) async {
+    if (count == 0) {
+      _toast('当前没有任务');
+      return;
+    }
+    final mode = await MiuixActionSheet.show<String>(
+      context,
+      title: '全部删除（共 $count 个任务）',
+      actions: [
+        (
+          icon: Icons.delete_outline_rounded,
+          text: '仅删除任务，保留已下载文件',
+          value: 'task',
+          color: null
+        ),
+        (
+          icon: Icons.delete_forever_outlined,
+          text: '删除任务和已下载文件',
+          value: 'file',
+          color: AppColors.red
+        ),
+      ],
+    );
+    if (mode == null || !mounted) return;
+    final deleteFile = mode == 'file';
+    final ok = await confirmMiuix(
+      context,
+      title: deleteFile ? '删除任务和文件' : '删除任务',
+      content: deleteFile
+          ? '将删除全部 $count 个下载任务及其已下载的文件，此操作不可恢复，确定？'
+          : '将删除全部 $count 个下载任务，确定？',
+      confirmText: '删除',
+      danger: true,
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final n = await dm.removeAllTasks(deleteFile: deleteFile);
+      _toast('已删除 $n 个任务${deleteFile ? '及文件' : ''}');
+    } catch (e) {
+      _toast('全部删除失败: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Widget _buildFilterChip(int index, String label, int count) {
@@ -246,16 +340,15 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Future<void> _batchPause() async {
     if (_selected.isEmpty) return;
+    final list = _selectedTasks().where((t) => t.status.isActive).toList();
+    if (list.isEmpty) {
+      _toast('所选任务都不在下载中');
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final list = _selectedTasks()
-          .where((t) => t.status.isActive)
-          .toList();
-      if (list.isEmpty) return;
-      for (final t in list) {
-        await DownloadManager.I.pauseTask(t);
-      }
-      _afterBatch('已暂停 ${list.length} 个任务');
+      final n = await DownloadManager.I.pauseTasks(list);
+      _afterBatch('已暂停 $n 个任务');
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
@@ -266,20 +359,22 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Future<void> _batchResume() async {
     if (_selected.isEmpty) return;
+    final list = _selectedTasks()
+        .where((t) =>
+            t.status == GopeedStatus.pause || t.status == GopeedStatus.error)
+        .toList();
+    if (list.isEmpty) {
+      _toast('所选任务没有可开始的');
+      return;
+    }
     setState(() => _busy = true);
     try {
-      final list = _selectedTasks()
-          .where((t) => t.status == GopeedStatus.pause)
-          .toList();
-      if (list.isEmpty) return;
-      for (final t in list) {
-        await DownloadManager.I.resumeTask(t);
-      }
-      _afterBatch('已恢复 ${list.length} 个任务');
+      final n = await DownloadManager.I.resumeTasks(list);
+      _afterBatch('已开始 $n 个任务');
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
-        _toast('批量继续失败: $e');
+        _toast('批量开始失败: $e');
       }
     }
   }
@@ -289,13 +384,11 @@ class _DownloadsPageState extends State<DownloadsPage>
     final count = _selected.length;
     final ok = await _confirmDeleteBatch(count, deleteFile: deleteFile);
     if (ok != true || !mounted) return;
+    final list = _selectedTasks();
     setState(() => _busy = true);
     try {
-      final list = _selectedTasks();
-      for (final t in list) {
-        await DownloadManager.I.removeTask(t, deleteFile: deleteFile);
-      }
-      _afterBatch('已删除 $count 个任务${deleteFile ? '及文件' : ''}');
+      final n = await DownloadManager.I.removeTasks(list, deleteFile: deleteFile);
+      _afterBatch('已删除 $n 个任务${deleteFile ? '及文件' : ''}');
     } catch (e) {
       if (mounted) {
         setState(() => _busy = false);
@@ -307,8 +400,8 @@ class _DownloadsPageState extends State<DownloadsPage>
   Widget _buildSelectBar(List<GopeedTask> filtered) {
     final count = _selected.length;
     final hasPause = _selectedTasks().any((t) => t.status.isActive);
-    final hasResume =
-        _selectedTasks().any((t) => t.status == GopeedStatus.pause);
+    final hasResume = _selectedTasks().any((t) =>
+        t.status == GopeedStatus.pause || t.status == GopeedStatus.error);
     final colors = MiuixTheme.of(context).colors;
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),

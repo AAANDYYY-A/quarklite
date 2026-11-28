@@ -131,4 +131,53 @@ class DownloadManager extends ChangeNotifier {
       await _poll();
     }
   }
+
+  /// 批量暂停：合并成一次请求，返回实际暂停的任务数
+  Future<int> pauseTasks(Iterable<GopeedTask> list) async {
+    final ids = list.where((t) => t.status.isActive).map((t) => t.id).toList();
+    if (ids.isEmpty) return 0;
+    try {
+      await GopeedEngine.client.pauseAll(ids: ids);
+    } finally {
+      await _poll();
+    }
+    return ids.length;
+  }
+
+  /// 批量继续/开始：合并成一次请求，返回实际开始的任务数。
+  /// 已暂停和失败的（失败重试）都会被重新排队。
+  Future<int> resumeTasks(Iterable<GopeedTask> list) async {
+    final ids = list
+        .where((t) =>
+            t.status == GopeedStatus.pause || t.status == GopeedStatus.error)
+        .map((t) => t.id)
+        .toList();
+    if (ids.isEmpty) return 0;
+    try {
+      await GopeedEngine.client.resumeAll(ids: ids);
+    } finally {
+      await _poll();
+    }
+    return ids.length;
+  }
+
+  /// 批量删除：合并成一次请求，返回实际删除的任务数
+  Future<int> removeTasks(Iterable<GopeedTask> list,
+      {bool deleteFile = false}) async {
+    final ids = list.map((t) => t.id).toList();
+    if (ids.isEmpty) return 0;
+    try {
+      await GopeedEngine.client.removeAll(ids: ids, force: deleteFile);
+    } finally {
+      await _poll();
+    }
+    return ids.length;
+  }
+
+  /// 全部开始：把所有已暂停/失败的任务重新排队
+  Future<int> resumeAllPaused() => resumeTasks(tasks);
+
+  /// 全部删除：删除列表中的所有任务（[deleteFile] 为 true 时连同文件一起删）
+  Future<int> removeAllTasks({bool deleteFile = false}) =>
+      removeTasks(tasks, deleteFile: deleteFile);
 }

@@ -232,19 +232,22 @@ class MePage extends StatelessWidget {
             const MiuixHorizontalDivider(),
             arrowPref(
                 title: '夸克下载线程',
-                summary: '单任务最大 ${app.connections} 线程',
+                summary:
+                    '单任务 ${app.connections} 线程 · 实际 ${app.effectiveThreads(maxPerTask: app.connections)} 线程',
                 icon: Icons.speed_rounded,
                 onClick: () => _editConnections(context, app)),
             const MiuixHorizontalDivider(),
             arrowPref(
                 title: '迅雷下载线程',
-                summary: '单任务最大 ${app.xunleiConnections} 线程',
+                summary:
+                    '单任务 ${app.xunleiConnections} 线程 · 实际 ${app.effectiveThreads(maxPerTask: app.xunleiConnections)} 线程',
                 icon: Icons.bolt_rounded,
                 onClick: () => _editXunleiConnections(context, app)),
             const MiuixHorizontalDivider(),
             arrowPref(
                 title: '123下载线程',
-                summary: '单任务最大 ${app.netdisk123Connections} 线程',
+                summary:
+                    '单任务 ${app.netdisk123Connections} 线程 · 实际 ${app.effectiveThreads(maxPerTask: app.netdisk123Connections)} 线程',
                 icon: Icons.cloud_upload_rounded,
                 onClick: () => _editNetdisk123Connections(context, app)),
           ],
@@ -264,7 +267,8 @@ class MePage extends StatelessWidget {
             const MiuixHorizontalDivider(),
             arrowPref(
                 title: '连接预算',
-                summary: '所有任务总连接数上限 ${app.connectionBudget}，防系统卡顿',
+                summary:
+                    '总连接上限 ${app.connectionBudget}，线程×并发变大时自动抬高，防系统卡顿',
                 icon: Icons.tune_rounded,
                 onClick: () => _editConnectionBudget(context, app)),
             const MiuixHorizontalDivider(),
@@ -458,7 +462,10 @@ class MePage extends StatelessWidget {
       options: options,
       current: current,
       labelOf: (n) => '$n $unit',
-      hint: '线程数越高下载越快，但过高可能让性能较弱的设备卡顿；\n过低则速度偏慢。请按设备性能自行取舍。',
+      hint: '线程数越高下载越快，但过高可能让性能较弱的设备卡顿；\n'
+          '过低则速度偏慢。请按设备性能自行取舍。\n\n'
+          '实际分配 = min(线程数, 连接预算 ÷ 同时任务数)，\n'
+          '调整后仅对新建任务生效，已有任务保持创建时的线程数。',
     ).then((n) {
       if (n != null) onPick(n);
     });
@@ -497,7 +504,7 @@ class MePage extends StatelessWidget {
     miuixChoiceDialog<int>(
       context,
       title: '连接预算',
-      options: [32, 64, 128, 256, 512],
+      options: [32, 64, 128, 256, 512, 1024],
       current: app.connectionBudget,
       labelOf: (n) => '$n 连接',
     ).then((n) {

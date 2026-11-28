@@ -24,6 +24,9 @@ abstract interface class DownloadClient {
 
   Future<void> pauseAll({List<String>? ids});
 
+  /// 批量继续/开始：不传 ids 时开始全部可恢复任务
+  Future<void> resumeAll({List<String>? ids});
+
   Future<void> updateConfig({
     String? downloadDir,
     int? maxRunning,

@@ -62,6 +62,12 @@ class AppState extends ChangeNotifier {
   /// 单任务时可拿到接近全部预算保证速度，批量任务自动分摊避免打爆网络中断。
   int connectionBudget = 256;
 
+  /// 连接预算下限（再低就明显抢不到带宽了）
+  static const int minConnectionBudget = 32;
+
+  /// 连接预算硬上限：总连接数的安全阀，防止连接数过多打爆设备网络栈
+  static const int maxConnectionBudget = 1024;
+
   /// Windows 关闭窗口行为：ask_once（首次询问后记住）/ minimize / exit / ask
   String closeAction = 'ask_once';
 
@@ -227,6 +233,8 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kConnections, n);
     notifyListeners();
+    // 调高线程数时同步抬高总预算，否则线程设置会被预算均摊掉、看起来「没效果」
+    await _raiseBudgetIfNeeded();
   }
 
   Future<void> setXunleiConnections(int n) async {
@@ -234,6 +242,7 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kXunleiConnections, n);
     notifyListeners();
+    await _raiseBudgetIfNeeded();
   }
 
   Future<void> setNetdisk123Connections(int n) async {
@@ -241,6 +250,7 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kNetdisk123Connections, n);
     notifyListeners();
+    await _raiseBudgetIfNeeded();
   }
 
   Future<void> setMaxRunning(int n) async {
@@ -249,6 +259,7 @@ class AppState extends ChangeNotifier {
     await prefs.setInt(_kMaxRunning, n);
     await _applyEngineConfig(maxRunning: n);
     notifyListeners();
+    await _raiseBudgetIfNeeded();
   }
 
   Future<void> setConnectionBudget(int n) async {
@@ -307,6 +318,35 @@ class AppState extends ChangeNotifier {
     final concurrent = total < maxRunning ? total : maxRunning;
     final share = (connectionBudget / concurrent).ceil();
     return share.clamp(1, cap);
+  }
+
+  /// 某个网盘的单任务线程数，在当前「同时任务数 / 连接预算」下实际能拿到多少连接。
+  /// 设置页用它显示真实生效值，避免「设了 512 其实只跑 64」的错觉。
+  int effectiveThreads({int? maxPerTask, int? batchTotal}) {
+    return effectiveConnections(batchTotal ?? maxRunning,
+        maxPerTask: maxPerTask ?? connections);
+  }
+
+  /// 当前配置「需要」的总连接预算：最大单任务线程数 × 同时任务数。
+  /// 例如夸克 512 线程 × 4 并发 = 2048，最终会被 [maxConnectionBudget] 截断。
+  int get requiredBudget {
+    final threadCap = <int>[connections, xunleiConnections, netdisk123Connections]
+        .reduce((a, b) => a > b ? a : b);
+    final need = threadCap * maxRunning;
+    return need.clamp(minConnectionBudget, maxConnectionBudget).toInt();
+  }
+
+  /// 用户调高线程数 / 并发数后，把连接预算抬到「够用」的水平，
+  /// 否则 [effectiveConnections] 会把线程数均摊掉，改设置看起来毫无效果。
+  /// 预算只自动抬高、不自动降低，用户手动调低的意图仍会被保留。
+  Future<void> _raiseBudgetIfNeeded() async {
+    final need = requiredBudget;
+    if (need <= connectionBudget) {
+      // 预算已经够用：只同步一次引擎侧默认连接数，保证新任务拿到正确值
+      await _applyEngineConfig(connections: connectionBudget);
+      return;
+    }
+    await setConnectionBudget(need);
   }
 
   /// 每 100 分钟刷新一次会话并持久化最新 cookie

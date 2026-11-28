@@ -245,6 +245,31 @@ class IosBackgroundDownloadClient implements DownloadClient {
   }
 
   @override
+  Future<void> resumeAll({List<String>? ids}) async {
+    final records = ids == null
+        ? await _downloader.database.allRecords(group: group)
+        : await _downloader.database.recordsForIds(ids);
+    final tasks = records
+        .where((record) {
+          final status = _latestStatus[record.taskId] ?? record.status;
+          return status == TaskStatus.paused ||
+              status == TaskStatus.failed ||
+              status == TaskStatus.canceled ||
+              status == TaskStatus.waitingToRetry;
+        })
+        .map((record) => record.task)
+        .whereType<DownloadTask>()
+        .toList();
+    for (final task in tasks) {
+      try {
+        await _downloader.resume(task);
+      } catch (_) {
+        // 单个任务恢复失败不影响其它任务
+      }
+    }
+  }
+
+  @override
   Future<void> updateConfig({
     String? downloadDir,
     int? maxRunning,

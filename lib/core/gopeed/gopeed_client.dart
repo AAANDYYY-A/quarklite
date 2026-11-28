@@ -97,6 +97,11 @@ class GopeedClient implements DownloadClient {
     await _dio.put('/tasks/pause', queryParameters: {'id': ids});
   }
 
+  @override
+  Future<void> resumeAll({List<String>? ids}) async {
+    await _dio.put('/tasks/continue', queryParameters: {'id': ids});
+  }
+
   /// 全局配置：下载目录 / 并发任务数 / HTTP 连接数（先读取再合并，避免覆盖其他设置）
   @override
   Future<void> updateConfig({
